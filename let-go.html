@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Let go</title>
+<style>
+  :root { --ink:#e9eef2; --dim:#8a97a3; --bg:#0b1014; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body {
+    height:100%; background:var(--bg); color:var(--ink); overflow:hidden;
+    font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+    -webkit-user-select:none; user-select:none; touch-action:none;
+  }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  .stage {
+    position:fixed; inset:0; display:grid; place-items:center;
+    padding:10vh 8vw; pointer-events:none; text-align:center;
+  }
+  .scene {
+    grid-area:1/1; max-width:32ch; opacity:0; transform:translateY(10px);
+    transition: opacity 1.8s ease, transform 1.8s ease;
+  }
+  .scene.on { opacity:1; transform:none; }
+  h1 { font-weight:400; font-size:clamp(1.7rem,4.4vw,3rem); line-height:1.25; letter-spacing:-.01em; text-wrap:balance; }
+  .sub { margin-top:1.1em; color:var(--dim); font-style:italic; font-size:clamp(1rem,2.2vw,1.25rem); }
+  p { font-size:clamp(1.2rem,2.7vw,1.7rem); line-height:1.5; text-wrap:balance; }
+  p + p { margin-top:.9em; }
+  .stagger > * { opacity:0; transition:opacity 1.6s ease; }
+  .stagger > *.on { opacity:1; }
+  .final { max-width:30ch; }
+  .final p { font-size:clamp(1.4rem,3.4vw,2.2rem); font-weight:700; line-height:1.35; }
+  .sig { margin-top:1.8em; font-style:italic; color:var(--dim); font-size:1rem; }
+  .hint {
+    position:fixed; left:0; right:0; bottom:7vh; text-align:center; padding:0 6vw;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-size:.95rem; letter-spacing:.04em; color:var(--dim);
+    transition:opacity .8s ease; pointer-events:none;
+  }
+  #again {
+    pointer-events:auto; margin-top:2.4em; opacity:0; transition:opacity 1.6s ease;
+    background:none; border:1px solid #2c3a45; color:var(--dim); border-radius:999px;
+    padding:.6em 1.4em; font:inherit; font-size:.95rem; cursor:pointer;
+  }
+  #again.on { opacity:1; }
+  #home {
+    position:fixed; top:22px; left:24px; z-index:2; color:var(--dim); text-decoration:none;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size:.9rem; letter-spacing:.04em;
+  }
+  #home:hover, #home:focus-visible { color:var(--ink); }
+  #again:hover, #again:focus-visible { color:var(--ink); border-color:#4b5f6e; outline:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="stage" id="stage">
+  <div class="scene on" id="intro">
+    <h1>I cured my chronic anxiety by letting go of it.</h1>
+    <div class="sub">I literally cured myself in one day.</div>
+  </div>
+
+  <div class="scene" id="s1">
+    <p>When I say let go, I mean I stopped trying to stop the anxiety.</p>
+  </div>
+
+  <div class="scene" id="s2">
+    <p>I stopped thinking of it as awful and something I wanted to get rid of.</p>
+  </div>
+
+  <div class="scene stagger" id="s3">
+    <p>I accepted it.</p>
+    <p>I accepted I had it.</p>
+    <p>I accepted it was part of me and that it was ok to be anxious.</p>
+  </div>
+
+  <div class="scene stagger" id="s4">
+    <p>Before that I was consumed with trying to stop it,</p>
+    <p>trying to stop feeling like I wanted to run away…</p>
+    <p>trying to stop bursting into tears.</p>
+  </div>
+
+  <div class="scene final" id="final">
+    <p>The more you fight something, the worse it gets.</p>
+    <p>When you accept it, it no longer has a hold of you.</p>
+    <div class="sig">— a note to myself</div>
+    <button id="again" type="button">Begin again</button>
+  </div>
+</div>
+
+<a id="home" href="index.html#let-go" hidden>&larr; Raleke Ogbonna</a>
+<div class="hint" id="hint">Press and hold anywhere. Try to make it stop.</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const stage = document.getElementById('stage');
+  const hint = document.getElementById('hint');
+  const again = document.getElementById('again');
+  const scenes = [...document.querySelectorAll('.scene')];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const BG = '#0b1014';
+
+  let W, H;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  }
+  addEventListener('resize', resize); resize();
+
+  // ---- particles -------------------------------------------------------
+  const N = Math.round(Math.min(800, Math.max(300, (W * H) / 1800)));
+  const ps = Array.from({ length: N }, () => ({
+    x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0,
+    s: Math.random() * 1.6 + 0.5
+  }));
+
+  // ---- state -----------------------------------------------------------
+  let holding = false, holdStart = 0, t = 0;          // t = tension 0..1
+  let px = W / 2, py = H / 2;
+  let state = 'intro', storyClock = 0, fired = new Set();
+  let last = performance.now(), time = 0;
+
+  const s3 = [...document.querySelectorAll('#s3 > p')];
+  const s4 = [...document.querySelectorAll('#s4 > p')];
+  const timeline = [
+    { at: 0.8,  fn: () => show('s1') },
+    { at: 6.5,  fn: () => show('s2') },
+    { at: 12.5, fn: () => show('s3') },
+    { at: 12.6, fn: () => s3[0].classList.add('on') },
+    { at: 14.6, fn: () => s3[1].classList.add('on') },
+    { at: 16.8, fn: () => s3[2].classList.add('on') },
+    { at: 23.5, fn: () => show('s4') },
+    { at: 23.6, fn: () => s4[0].classList.add('on') },
+    { at: 25.6, fn: () => s4[1].classList.add('on') },
+    { at: 27.8, fn: () => s4[2].classList.add('on') },
+    { at: 34,   fn: () => show('final') },
+    { at: 38,   fn: () => { again.classList.add('on'); state = 'done'; } },
+  ];
+
+  function show(id) { scenes.forEach(s => s.classList.toggle('on', s.id === id)); }
+  function setHint(text) { hint.textContent = text; hint.style.opacity = text ? 1 : 0; }
+
+  // ---- input -----------------------------------------------------------
+  function start(x, y) {
+    if (holding) return;
+    holding = true; holdStart = performance.now();
+    px = x; py = y;
+    if (state === 'intro') setHint('Fight it. Make it stop.');
+    else setHint("You can't move forward while you're holding on.");
+  }
+
+  function end() {
+    if (!holding) return;
+    holding = false;
+    const held = performance.now() - holdStart;
+
+    // the exhale: everything that was clenched toward you drifts free
+    for (const p of ps) {
+      const dx = p.x - px, dy = p.y - py, d = Math.hypot(dx, dy) || 1;
+      const k = (reduce ? 1 : 3) * t;
+      p.vx += dx / d * k; p.vy += dy / d * k;
+    }
+
+    if (state === 'intro') {
+      if (held >= 1200) {
+        state = 'story'; storyClock = 0; fired = new Set();
+        show(null); setHint('');
+      } else {
+        setHint('Hold on longer. Really try to make it stop.');
+      }
+    } else {
+      setHint('');
+    }
+  }
+
+  // standalone (not inside the main site's frame): offer a way back home
+  if (window.self === window.top) document.getElementById('home').hidden = false;
+
+  addEventListener('pointerdown', e => { if (!e.target.closest('a,button')) start(e.clientX, e.clientY); });
+  addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; });
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+  addEventListener('blur', end);
+  addEventListener('keydown', e => {
+    if (e.code === 'Space' && !e.repeat && document.activeElement !== again) {
+      e.preventDefault(); start(W / 2, H / 2);
+    }
+  });
+  addEventListener('keyup', e => { if (e.code === 'Space') end(); });
+
+  again.addEventListener('click', () => {
+    state = 'intro'; again.classList.remove('on');
+    [...s3, ...s4].forEach(p => p.classList.remove('on'));
+    show('intro'); setHint('Press and hold anywhere. Try to make it stop.');
+  });
+
+  // ---- loop ------------------------------------------------------------
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+
+    // tension builds fast when you grip, fades slowly when you let go
+    const target = holding ? 1 : 0;
+    t += (target - t) * (holding ? 0.025 : 0.012);
+
+    if (holding && state === 'intro') {
+      const h = (now - holdStart) / 1000;
+      if (h > 4.2) setHint('Now… let go.');
+      else if (h > 2.8) setHint("It's getting worse, isn't it?");
+      else if (h > 1.4) setHint('Harder.');
+    }
+
+    if (state === 'story' && !holding) {
+      storyClock += dt;
+      for (const ev of timeline) {
+        if (!fired.has(ev) && storyClock >= ev.at) { fired.add(ev); ev.fn(); }
+      }
+    }
+
+    // the words blur when you fight
+    stage.style.filter = t > 0.01 ? `blur(${(t * 7).toFixed(2)}px)` : 'none';
+    stage.style.opacity = (1 - t * 0.55).toFixed(3);
+
+    // draw
+    ctx.save();
+    if (!reduce && t > 0.05) ctx.translate((Math.random() - .5) * 4 * t, (Math.random() - .5) * 4 * t);
+    ctx.fillStyle = `rgba(11,16,20,${0.16 + t * 0.25})`;
+    ctx.fillRect(-10, -10, W + 20, H + 20);
+
+    const hue = 195 - 190 * t, sat = 45 + 40 * t, light = 72 - 12 * t;
+    const breathe = 0.55 + 0.2 * Math.sin(time * (2 * Math.PI / 5.5)) * (1 - t); // slow 5.5s breath
+    ctx.fillStyle = `hsla(${hue},${sat}%,${light}%,${(breathe + t * 0.35).toFixed(3)})`;
+
+    const ms = time * 1000;
+    for (const p of ps) {
+      // calm: a slow, wandering current
+      const a = Math.sin(p.x * 0.0018 + ms * 0.0002) * Math.cos(p.y * 0.0021 - ms * 0.00015) * Math.PI * 2;
+      p.vx += Math.cos(a) * 0.02; p.vy += Math.sin(a) * 0.02;
+
+      // fighting: everything gets dragged in tight and starts to shake
+      if (t > 0.01) {
+        const dx = px - p.x, dy = py - p.y, d = Math.hypot(dx, dy) || 1;
+        p.vx += dx / d * 0.35 * t; p.vy += dy / d * 0.35 * t;
+        const j = (reduce ? 1 : 4) * t;
+        p.vx += (Math.random() - .5) * j; p.vy += (Math.random() - .5) * j;
+      }
+
+      p.vx *= 0.94; p.vy *= 0.94;
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0) p.x += W; else if (p.x > W) p.x -= W;
+      if (p.y < 0) p.y += H; else if (p.y > H) p.y -= H;
+
+      ctx.fillRect(p.x, p.y, p.s, p.s);
+    }
+    ctx.restore();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
